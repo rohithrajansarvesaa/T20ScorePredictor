@@ -1,0 +1,64 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg:       #0d0d1a;
+  --card:     #141428;
+  --elevated: #1c1c36;
+  --orange:   #ff6b35;
+  --blue:     #4361ee;
+  --green:    #06d6a0;
+  --purple:   #8b5cf6;
+  --red:      #f43f5e;
+  --text:     #e8e8f8;
+  --dim:      #8888b0;
+  --faint:    #4a4a6a;
+  --line:     rgba(255, 255, 255, 0.06);
+}
+
+* { box-sizing: border-box; }
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: 'Inter', system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Scrollbar */
+::-webkit-scrollbar { width: 5px; height: 5px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--elevated); border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: var(--faint); }
+
+/* Select reset */
+select {
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%238888b0' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  padding-right: 32px !important;
+}
+
+/* Recharts tooltip override */
+.recharts-tooltip-wrapper { outline: none !important; }
+
+/* Active nav */
+.nav-active {
+  background: rgba(255, 107, 53, 0.12);
+  color: var(--orange) !important;
+  border-left: 2px solid var(--orange);
+}
+
+.nav-inactive {
+  color: var(--dim);
+  border-left: 2px solid transparent;
+}
+
+.nav-inactive:hover {
+  background: rgba(255,255,255,0.04);
+  color: var(--text);
+}
