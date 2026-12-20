@@ -47,11 +47,21 @@ _explainers_inn2: dict = {}
 _venue_avgs: dict = {}
 _over_defaults: dict = {}
 _global_venue_avg: float = 160.0
+_batting_strength: dict = {}
+_bowling_economy: dict = {}
+_global_batting_strength: float = 160.0
+_global_bowling_economy: float = 8.0
+_batter_sr: dict = {}
+_bowler_econ_now: dict = {}
+_global_sr: float = 130.0
+_global_bowler_econ_now: float = 8.0
 
 
 @app.on_event("startup")
 def _startup() -> None:
     global _preds, _stats, _exp_cache, _global_venue_avg
+    global _global_batting_strength, _global_bowling_economy
+    global _global_sr, _global_bowler_econ_now
 
     preds_path = PROC / "predictions.csv"
     if preds_path.exists():
@@ -92,7 +102,11 @@ def _startup() -> None:
     if feats_path.exists():
         fdf = pd.read_csv(
             feats_path,
-            usecols=["venue", "venue_avg", "over", "boundary_pct", "dot_pct"],
+            usecols=[
+                "venue", "venue_avg", "over", "boundary_pct", "dot_pct",
+                "batting_team", "bowling_team",
+                "batting_team_avg", "bowling_team_economy",
+            ],
             low_memory=False,
         )
         _venue_avgs.update(fdf.groupby("venue")["venue_avg"].first().to_dict())
@@ -102,7 +116,25 @@ def _startup() -> None:
                 "boundary_pct": float(grp["boundary_pct"].mean()),
                 "dot_pct":      float(grp["dot_pct"].mean()),
             }
+        _batting_strength.update(
+            fdf.groupby("batting_team")["batting_team_avg"].first().to_dict()
+        )
+        _bowling_economy.update(
+            fdf.groupby("bowling_team")["bowling_team_economy"].first().to_dict()
+        )
+        _global_batting_strength = float(fdf["batting_team_avg"].mean())
+        _global_bowling_economy  = float(fdf["bowling_team_economy"].mean())
         print(f"[startup] loaded {len(_venue_avgs)} venue averages")
+        print(f"[startup] loaded {len(_batting_strength)} team batting/bowling strengths")
+
+    player_stats_path = PROC / "player_stats.json"
+    if player_stats_path.exists():
+        pstats = json.loads(player_stats_path.read_text())
+        _batter_sr.update(pstats["batter_sr"])
+        _bowler_econ_now.update(pstats["bowler_economy"])
+        _global_sr              = float(pstats["global_sr"])
+        _global_bowler_econ_now = float(pstats["global_bowler_econ"])
+        print(f"[startup] loaded {len(_batter_sr)} batter / {len(_bowler_econ_now)} bowler strengths")
 
 
 def _df() -> pd.DataFrame:
@@ -345,9 +377,14 @@ class LivePredictRequest(BaseModel):
     toss_batting:   int
     # Inn2 only
     target:         int | None = None
-    # Advanced — defaults to historical per-over averages if omitted
+    # Advanced — defaults to historical per-over/team averages if omitted
     boundary_pct:   float | None = None
     dot_pct:        float | None = None
+    batting_team:   str | None = None
+    bowling_team:   str | None = None
+    striker:        str | None = None
+    non_striker:    str | None = None
+    current_bowler: str | None = None
 
 
 def _top3_shap(shap_row: np.ndarray, feat_names: list[str]) -> list[dict]:
@@ -373,17 +410,30 @@ def predict_live(req: LivePredictRequest):
     venue_avg = float(_venue_avgs.get(req.venue, _global_venue_avg))
     defaults  = _over_defaults.get(req.over, {"boundary_pct": 0.25, "dot_pct": 0.30})
     crr       = req.runs_so_far / req.over if req.over > 0 else 0.0
+    bat_avg   = _batting_strength.get(req.batting_team, _global_batting_strength)
+    bowl_econ = _bowling_economy.get(req.bowling_team, _global_bowling_economy)
+    sr1       = _batter_sr.get(req.striker, _global_sr) if req.striker else _global_sr
+    sr2       = _batter_sr.get(req.non_striker, _global_sr) if req.non_striker else _global_sr
+    batters_sr = (sr1 + sr2) / 2.0
+    bowler_econ_now = (
+        _bowler_econ_now.get(req.current_bowler, _global_bowler_econ_now)
+        if req.current_bowler else _global_bowler_econ_now
+    )
 
     row: dict = {
-        "over":            req.over,
-        "runs_so_far":     req.runs_so_far,
-        "wickets_fallen":  req.wickets_fallen,
-        "crr":             round(crr, 4),
-        "last5_runs":      req.last5_runs,
-        "venue_avg":       round(venue_avg, 2),
-        "toss_batting":    req.toss_batting,
-        "boundary_pct":    req.boundary_pct if req.boundary_pct is not None else defaults["boundary_pct"],
-        "dot_pct":         req.dot_pct      if req.dot_pct      is not None else defaults["dot_pct"],
+        "over":                   req.over,
+        "runs_so_far":            req.runs_so_far,
+        "wickets_fallen":         req.wickets_fallen,
+        "crr":                    round(crr, 4),
+        "last5_runs":             req.last5_runs,
+        "venue_avg":              round(venue_avg, 2),
+        "toss_batting":           req.toss_batting,
+        "boundary_pct":           req.boundary_pct if req.boundary_pct is not None else defaults["boundary_pct"],
+        "dot_pct":                req.dot_pct      if req.dot_pct      is not None else defaults["dot_pct"],
+        "batting_team_avg":       round(bat_avg, 2),
+        "bowling_team_economy":   round(bowl_econ, 3),
+        "batters_sr":             round(batters_sr, 2),
+        "bowler_economy_now":     round(bowler_econ_now, 3),
     }
 
     if req.innings == 2:

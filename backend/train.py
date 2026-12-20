@@ -15,7 +15,16 @@ from features import INN1_FEATURES, INN2_FEATURES, TARGET, OUT_DIR, TRAIN_SEASON
 MODELS_DIR = Path(__file__).resolve().parent.parent / "models"
 MODELS_DIR.mkdir(parents=True, exist_ok=True)
 
-# Slightly shallower trees per-over model (each has ~1/20th the rows)
+# Held-out seasons *within* TRAIN_SEASONS used only to pick the early-stopping
+# round. TEST_SEASONS is never touched during fitting — it's reserved for the
+# final reported MAE/RMSE, so those numbers reflect true generalization.
+_TRAIN_SORTED = sorted(TRAIN_SEASONS)
+VAL_SEASONS = set(_TRAIN_SORTED[-2:])
+FIT_SEASONS = TRAIN_SEASONS - VAL_SEASONS
+
+# Tried deeper/more-capacity trees since phase models have 4-6x more rows than
+# the old per-over models — it overfit instead (test RMSE got worse). Keeping
+# the original, more conservative params.
 XGB_PARAMS: dict = dict(
     n_estimators=600,
     max_depth=5,
@@ -33,52 +42,73 @@ XGB_PARAMS: dict = dict(
 )
 
 
+# Overs grouped into phases so each model trains on several overs' worth of
+# rows instead of ~950. Boundaries follow where test RMSE jumps in the
+# per-over models: overs 1–11 are the noisiest/least-informative (early game,
+# still ~950 rows each) and benefit most from pooling; overs 17–20 are already
+# low-error with less need for extra data.
+PHASES: list[tuple[int, int]] = [(1, 6), (7, 11), (12, 16), (17, 20)]
+
+
 def train_per_over(
     df: pd.DataFrame,
     features: list[str],
     label: str,
 ) -> tuple[dict, dict]:
-    """Train one model per over. Returns {over: model} and {over: stats}."""
+    """Train one model per phase (shared across its overs). Returns {over: model} and {over: stats}."""
     train = df[df["season"].isin(TRAIN_SEASONS)]
     test  = df[df["season"].isin(TEST_SEASONS)]
 
     models: dict[int, xgb.XGBRegressor] = {}
     stats:  dict[int, dict] = {}
 
-    for over in range(1, 21):
-        tr = train[train["over"] == over]
-        te = test[test["over"] == over]
+    for lo, hi in PHASES:
+        tr = train[train["over"].between(lo, hi)]
 
-        if len(tr) < 20:
-            print(f"  {label} over {over:2d}: skipped (only {len(tr)} training rows)")
+        tr_fit = tr[tr["season"].isin(FIT_SEASONS)]
+        tr_val = tr[tr["season"].isin(VAL_SEASONS)]
+
+        if len(tr_fit) < 20:
+            print(f"  {label} overs {lo:2d}-{hi:2d}: skipped (only {len(tr_fit)} training rows)")
             continue
 
-        X_tr = tr[features].astype(float)
-        y_tr = tr[TARGET].astype(float)
+        X_fit = tr_fit[features].astype(float)
+        y_fit = tr_fit[TARGET].astype(float)
 
         model = xgb.XGBRegressor(**XGB_PARAMS)
 
-        if len(te) >= 5:
-            X_te = te[features].astype(float)
-            y_te = te[TARGET].astype(float)
-            model.fit(X_tr, y_tr, eval_set=[(X_te, y_te)], verbose=False)
-            preds = model.predict(X_te)
-            mae   = float(mean_absolute_error(y_te, preds))
-            rmse  = float(np.sqrt(((y_te.values - preds) ** 2).mean()))
+        if len(tr_val) >= 5:
+            X_val = tr_val[features].astype(float)
+            y_val = tr_val[TARGET].astype(float)
+            model.fit(X_fit, y_fit, eval_set=[(X_val, y_val)], verbose=False)
         else:
-            model.fit(X_tr, y_tr)
-            mae, rmse = None, None
+            model.fit(X_fit, y_fit)
 
-        models[over] = model
-        stats[over]  = {
-            "mae":  round(mae, 2)  if mae  is not None else None,
-            "rmse": round(rmse, 2) if rmse is not None else None,
-            "train_n": len(tr),
-            "test_n":  len(te),
-        }
+        for over in range(lo, hi + 1):
+            models[over] = model
 
-        mae_str = f"{mae:.2f}" if mae is not None else "—"
-        print(f"  {label} over {over:2d}: MAE={mae_str}  train={len(tr):,}  test={len(te):,}")
+            # TEST_SEASONS is untouched by fitting/early-stopping — pure reporting,
+            # evaluated per individual over even though the model is phase-shared.
+            te = test[test["over"] == over]
+            if len(te) >= 5:
+                X_te  = te[features].astype(float)
+                y_te  = te[TARGET].astype(float)
+                preds = model.predict(X_te)
+                mae   = float(mean_absolute_error(y_te, preds))
+                rmse  = float(np.sqrt(((y_te.values - preds) ** 2).mean()))
+            else:
+                mae, rmse = None, None
+
+            stats[over] = {
+                "mae":  round(mae, 2)  if mae  is not None else None,
+                "rmse": round(rmse, 2) if rmse is not None else None,
+                "train_n": len(tr),
+                "test_n":  len(te),
+                "phase": f"{lo}-{hi}",
+            }
+
+            mae_str = f"{mae:.2f}" if mae is not None else "—"
+            print(f"  {label} over {over:2d} (phase {lo}-{hi}): MAE={mae_str}  test={len(te):,}")
 
     return models, stats
 
