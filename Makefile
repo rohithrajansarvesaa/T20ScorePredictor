@@ -4,11 +4,15 @@
 LIBOMP := /Library/Frameworks/Python.framework/Versions/3.14/lib/python3.14/site-packages/sklearn/.dylibs
 DYLD   := DYLD_LIBRARY_PATH=$(LIBOMP)
 
-.PHONY: features train predict pipeline backend frontend
+.PHONY: features tune train predict pipeline backend frontend
 
 # ── ML pipeline ──────────────────────────────────────────────────────────────
 features:
 	python3 backend/features.py
+
+# Compare tree depths and over groups on the validation seasons
+tune:
+	$(DYLD) python3 backend/tune.py
 
 train:
 	$(DYLD) python3 backend/train.py
