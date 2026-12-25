@@ -1,4 +1,4 @@
-"""Generate predictions using per-over specialised models + SHAP values."""
+"""Generate final-score predictions + SHAP values (impacts are on runs still to come)."""
 import json
 import pickle
 import sys
@@ -9,7 +9,7 @@ import pandas as pd
 import shap
 
 sys.path.insert(0, str(Path(__file__).parent))
-from features import INN1_FEATURES, INN2_FEATURES, TARGET, OUT_DIR, FEATURE_LABELS
+from features import INN1_FEATURES, INN2_FEATURES, TARGET, OUT_DIR, FEATURE_LABELS, to_final_score
 
 MODELS_DIR = Path(__file__).resolve().parent.parent / "models"
 
@@ -53,7 +53,7 @@ def generate(
 
         X = over_df[features].astype(float)
 
-        preds = model.predict(X.values)
+        preds = to_final_score(model.predict(X.values), over_df["runs_so_far"])
 
         explainer = shap.TreeExplainer(model)
         sv = explainer.shap_values(X)

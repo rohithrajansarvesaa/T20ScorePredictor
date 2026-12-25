@@ -15,7 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 sys.path.insert(0, str(Path(__file__).parent))
-from features import FEATURE_LABELS, INN1_FEATURES, INN2_FEATURES
+from features import FEATURE_LABELS, INN1_FEATURES, INN2_FEATURES, to_final_score
 
 BASE       = Path(__file__).resolve().parent.parent
 PROC       = BASE / "data" / "processed"
@@ -336,7 +336,7 @@ def explain(req: ExplainRequest):
         f"Venue average: {float(row['venue_avg']):.0f} runs. "
         f"Model predicted final score of {int(row['predicted_score'])} "
         f"(actual was {int(row['actual_score'])}).\n\n"
-        f"Key factors:\n{shap_txt}\n\n"
+        f"Key factors (effect on runs still to come):\n{shap_txt}\n\n"
         f"Write ONE plain-English sentence (20–30 words) explaining why "
         f"{int(row['predicted_score'])} was predicted. Be specific to the numbers. "
         f"No preamble, no quotation marks."
@@ -447,7 +447,8 @@ def predict_live(req: LivePredictRequest):
         })
 
     X    = pd.DataFrame([row])[features].astype(float)
-    pred = int(np.clip(np.round(model.predict(X.values)[0]), 0, 450))
+    final = to_final_score(model.predict(X.values), req.runs_so_far)[0]
+    pred  = int(np.clip(np.round(final), 0, 450))
 
     sv        = explainer.shap_values(X)
     shap_row  = sv[0] if hasattr(sv, "__len__") else sv
@@ -494,7 +495,7 @@ def explain_live(req: LiveExplainRequest):
         f"run rate {req.crr:.1f}. {inn_ctx}"
         f"Venue average: {req.venue_avg:.0f} runs. "
         f"Model predicts final score of {req.predicted_score}.\n\n"
-        f"Key factors:\n{shap_txt}\n\n"
+        f"Key factors (effect on runs still to come):\n{shap_txt}\n\n"
         f"Write ONE plain-English sentence (20–30 words) explaining why "
         f"{req.predicted_score} was predicted. Be specific to the numbers. "
         f"No preamble, no quotation marks."

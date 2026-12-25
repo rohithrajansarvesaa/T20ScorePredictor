@@ -20,6 +20,7 @@ IPL(3)/                  Raw data (ball-by-ball, matches, teams, finals)
 backend/
   features.py            Builds per-over feature tables from raw data
   train.py                Trains XGBoost models (innings 1 and 2)
+  tune.py                 Picks tree depth and over groups on the validation seasons
   predict.py              Generates predictions + SHAP top-3 explanations
   main.py                  FastAPI app serving predictions, meta, and live inference
 data/processed/          Generated features, predictions, cached explanations
@@ -68,6 +69,7 @@ Or step by step:
 ```bash
 make features   # builds data/processed/features_inn1.csv and features_inn2.csv
 make train       # trains the innings-1 and innings-2 XGBoost models into models/
+make tune        # optional: compares model settings on the 2021–2022 validation seasons
 make predict     # generates data/processed/predictions.csv with SHAP top-3 per over
 ```
 
@@ -96,12 +98,16 @@ make frontend    # Vite dev server on http://localhost:5173
 
 Test set: 2023–2025 seasons.
 
-| Innings | MAE | RMSE |
-|---|---|---|
-| 1st innings | 19.18 runs | 26.36 |
-| 2nd innings | 13.58 runs | 19.75 |
+| Innings | XGBoost MAE | XGBoost RMSE | Linear regression MAE |
+|---|---|---|---|
+| 1st innings | 19.40 runs | 24.51 | 17.47 runs |
+| 2nd innings | 11.99 runs | 17.04 | 12.86 runs |
 
-Error decreases sharply as the innings progresses — from ~32 runs MAE at over 1 to ~3 runs by over 20, as expected with more match data available.
+Each figure is the average of the 20 per-over errors saved in `models/stats.json`. The linear baseline is one plain regression per over on the same features. It still beats XGBoost in the 1st innings; XGBoost is better in the 2nd.
+
+Error falls as the innings progresses: from 32.5 runs MAE after over 1 to 1.7 after over 20 in the 1st innings, and from 22.8 to 1.1 in the 2nd.
+
+The models predict the runs still to come, and the current score is added to give the final score. SHAP impacts therefore refer to runs still to come. Tree depth and over grouping were chosen on the 2021–2022 validation seasons with `make tune`; the test seasons are used only for the figures above.
 
 ## Known Quirks
 

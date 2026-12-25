@@ -12,10 +12,9 @@ OUT_DIR.mkdir(parents=True, exist_ok=True)
 TRAIN_SEASONS = set(range(2008, 2023))   # 2008–2022
 TEST_SEASONS  = set(range(2023, 2026))   # 2023–2025
 
-# Tried recency-weighting venue/team averages to the last N train seasons
-# (modern scoring era). Measured effect was within noise at this sample size
-# (~200 test rows/over) — helped innings 1 slightly, hurt innings 2 slightly.
-# Reverted to the full train window, which is the clean, reproducible choice.
+# Averages use every train season. Limiting them to the five most recent fit
+# seasons gave a slightly higher MAE on the 2021–22 validation seasons in both
+# innings (16.25 vs 16.13, and 10.25 vs 9.96).
 
 INN1_FEATURES = [
     "over", "runs_so_far", "wickets_fallen",
@@ -48,6 +47,11 @@ FEATURE_LABELS = {
     "balls_remaining":       "Balls Remaining",
     "req_rate":              "Required Run Rate",
 }
+
+
+def to_final_score(remaining, runs_so_far):
+    """Models predict runs still to come; add the runs already on the board."""
+    return np.maximum(remaining, 0) + np.asarray(runs_so_far)
 
 
 def _to_int_flag(series: pd.Series) -> pd.Series:
@@ -158,6 +162,8 @@ def _player_strengths(
 
     # Bowling economy: runs conceded (excl. byes/leg-byes/penalties, which
     # aren't charged to the bowler) per legal over bowled.
+    # global_econ is runs per *over*, so it's divided by 6 to match the per-ball
+    # prior, and the shrunk per-ball rate is scaled back up to runs per over.
     train = train.copy()
     train["bowler_runs"] = (
         train["total_runs"]
@@ -170,10 +176,11 @@ def _player_strengths(
     global_econ  = float(conceded.sum() / (legal_balls.sum() / 6.0))
     bowler_econ = {
         name: round(
-            (conceded.get(name, 0.0) + shrink_k * global_econ) / (legal_balls.get(name, 0) + shrink_k),
+            (conceded.get(name, 0.0) + shrink_k * global_econ / 6.0)
+            / (legal_balls.get(name, 0) + shrink_k) * 6.0,
             3,
         )
-        for name in set(conceded.index) | set(legal_balls.index)
+        for name in sorted(set(conceded.index) | set(legal_balls.index))
     }
 
     return batter_sr, bowler_econ, global_sr, global_econ
@@ -183,8 +190,11 @@ def build_features(
     deliveries: pd.DataFrame,
     matches: pd.DataFrame,
     team_names: dict,
+    strength_seasons: set[int] = TRAIN_SEASONS,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    train_ids = set(matches[matches["season_id"].isin(TRAIN_SEASONS)]["match_id"])
+    """Build over-by-over rows. Venue/team/player averages use only
+    `strength_seasons`; tune.py narrows this so validation scores stay unseen."""
+    train_ids = set(matches[matches["season_id"].isin(strength_seasons)]["match_id"])
 
     venue_avgs, global_avg = _venue_averages(deliveries, matches, train_ids)
     batting_strength, bowling_economy, global_bat_avg, global_economy = _team_strengths(
